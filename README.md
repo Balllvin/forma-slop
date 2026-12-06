@@ -1,4 +1,17 @@
-# Forma
+# Forma-Slop (Fork of [`wrong-nebula/forma`](https://github.com/wrong-nebula/forma))
+
+> **Attribution & License:** `Balllvin/forma-slop` is an open-source fork of [`wrong-nebula/forma`](https://github.com/wrong-nebula/forma), licensed under **`GPL-3.0-or-later`** (see [`LICENSE`](LICENSE)). All upstream copyright and license notices remain intact.
+>
+> **Purpose:** Build-time 3D asset forge CLI/MCP server for Balllvin Studios (*Slop Fest*). Used strictly out-of-process at asset-compile time (never linked into proprietary game binaries).
+>
+> **Fork Extensions over Upstream `wrong-nebula/forma`:**
+> - `--out-fcmesh <path>`: Canonical `FCMESH v1` (`FCMESH\0\x01`) little-endian binary exporter with 48-byte packed vertices, Y-up meter conversion, sRGB material palette, named `socket_*` anchor extraction (excluded from rendered triangles), and optional `--morph <name>=<path.forma>` sparse delta targets.
+> - `--lods <r0,r1,r2>`: Multi-tier QEM + Edelsbrunner Link-Condition LOD batching (e.g. `1.0,0.6,0.3`) preserving watertight manifold solids (`WT=ok NM=0`).
+> - `--render-6view <path.png>`: Zero-GPU 3×2 studio PNG sheet (`FRONT`, `BACK`, `LEFT`, `RIGHT`, `TOP`, `HERO`) built on Forma's software rasterizer.
+
+---
+
+# Forma (Upstream)
 
 **A ~1.7 MB native / ~0.8 MB WASM pure-Rust headless 3D polyhedral modeling engine built for AI agents — CLI, WASM, and MCP server.**
 

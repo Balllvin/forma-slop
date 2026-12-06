@@ -452,23 +452,43 @@ impl Framebuffer {
 
     fn draw_label(&mut self, mut x: i32, y: i32, text: &str) {
         for ch in text.bytes() {
-            let glyph: [u8; 5] = match ch {
+            let glyph: [u8; 5] = match ch.to_ascii_uppercase() {
                 b'A' => [0b010, 0b101, 0b111, 0b101, 0b101],
                 b'B' => [0b110, 0b101, 0b110, 0b101, 0b110],
                 b'C' => [0b011, 0b100, 0b100, 0b100, 0b011],
+                b'D' => [0b110, 0b101, 0b101, 0b101, 0b110],
                 b'E' => [0b111, 0b100, 0b110, 0b100, 0b111],
                 b'F' => [0b111, 0b100, 0b110, 0b100, 0b100],
                 b'G' => [0b011, 0b100, 0b101, 0b101, 0b011],
                 b'H' => [0b101, 0b101, 0b111, 0b101, 0b101],
                 b'I' => [0b111, 0b010, 0b010, 0b010, 0b111],
+                b'J' => [0b001, 0b001, 0b001, 0b101, 0b010],
                 b'K' => [0b101, 0b101, 0b110, 0b101, 0b101],
                 b'L' => [0b100, 0b100, 0b100, 0b100, 0b111],
+                b'M' => [0b101, 0b111, 0b111, 0b101, 0b101],
                 b'N' => [0b101, 0b111, 0b111, 0b101, 0b101],
                 b'O' => [0b111, 0b101, 0b101, 0b101, 0b111],
                 b'P' => [0b110, 0b101, 0b110, 0b100, 0b100],
+                b'Q' => [0b010, 0b101, 0b101, 0b111, 0b011],
                 b'R' => [0b110, 0b101, 0b110, 0b101, 0b101],
                 b'S' => [0b011, 0b100, 0b010, 0b001, 0b110],
                 b'T' => [0b111, 0b010, 0b010, 0b010, 0b010],
+                b'U' => [0b101, 0b101, 0b101, 0b101, 0b111],
+                b'V' => [0b101, 0b101, 0b101, 0b101, 0b010],
+                b'W' => [0b101, 0b101, 0b111, 0b111, 0b101],
+                b'X' => [0b101, 0b101, 0b010, 0b101, 0b101],
+                b'Y' => [0b101, 0b101, 0b010, 0b010, 0b010],
+                b'Z' => [0b111, 0b001, 0b010, 0b100, 0b111],
+                b'0' => [0b111, 0b101, 0b101, 0b101, 0b111],
+                b'1' => [0b010, 0b110, 0b010, 0b010, 0b111],
+                b'2' => [0b110, 0b001, 0b010, 0b100, 0b111],
+                b'3' => [0b110, 0b001, 0b010, 0b001, 0b110],
+                b'4' => [0b101, 0b101, 0b111, 0b001, 0b001],
+                b'5' => [0b111, 0b100, 0b110, 0b001, 0b110],
+                b'6' => [0b011, 0b100, 0b111, 0b101, 0b111],
+                b'7' => [0b111, 0b001, 0b010, 0b010, 0b010],
+                b'8' => [0b111, 0b101, 0b111, 0b101, 0b111],
+                b'9' => [0b111, 0b101, 0b111, 0b001, 0b110],
                 _ => [0; 5],
             };
             for (row, &bits) in glyph.iter().enumerate() {
@@ -528,11 +548,23 @@ fn render_views_to_png(
     views: &[ViewSpec<'_>],
     draw_crosshairs: bool,
 ) -> Result<Vec<u8>, String> {
+    let size = size.clamp(128, 2048);
+    let grid = if draw_crosshairs { Some((2, 2)) } else { None };
+    render_views_rect_to_png(mesh, size, size, views, grid)
+}
+
+fn render_views_rect_to_png(
+    mesh: &PolyMesh,
+    width: usize,
+    height: usize,
+    views: &[ViewSpec<'_>],
+    grid_cols_rows: Option<(usize, usize)>,
+) -> Result<Vec<u8>, String> {
     if mesh.faces.is_empty() || mesh.verts.is_empty() {
         return Err("cannot render empty mesh".into());
     }
-    let size = size.clamp(128, 2048);
-    let half = size / 2;
+    let width = width.clamp(128, 3072);
+    let height = height.clamp(128, 2048);
 
     // Pre-extract indexed triangles with face + corner normals & base colors (avoids re-projecting shared verts per face)
     struct RenderTri {
@@ -662,7 +694,7 @@ fn render_views_to_png(
 
     RENDER_POOL.with(|pool| {
         let mut fb = pool.borrow_mut();
-        fb.reset(size, size);
+        fb.reset(width, height);
 
         for (label, cam, vp) in views {
             let vpw = (vp.2 - vp.0) as f64;
@@ -798,16 +830,26 @@ fn render_views_to_png(
             fb.draw_label(vp.0 + 8, vp.1 + 8, label);
         }
 
-        if draw_crosshairs {
-            for x in 0..size as i32 {
-                fb.set_px(x, half as i32, 196, 204, 218);
+        if let Some((cols, rows)) = grid_cols_rows {
+            if cols > 1 {
+                for c in 1..cols {
+                    let x = (width * c / cols) as i32;
+                    for y in 0..height as i32 {
+                        fb.set_px(x, y, 196, 204, 218);
+                    }
+                }
             }
-            for y in 0..size as i32 {
-                fb.set_px(half as i32, y, 196, 204, 218);
+            if rows > 1 {
+                for r in 1..rows {
+                    let y = (height * r / rows) as i32;
+                    for x in 0..width as i32 {
+                        fb.set_px(x, y, 196, 204, 218);
+                    }
+                }
             }
         }
 
-        Ok(encode_png_rgb(size as u32, size as u32, &fb.rgb))
+        Ok(encode_png_rgb(width as u32, height as u32, &fb.rgb))
     })
 }
 
@@ -839,12 +881,45 @@ pub fn render_quad_png_bytes(mesh: &PolyMesh, size: usize) -> Result<Vec<u8>, St
     render_views_to_png(mesh, size, &views, true)
 }
 
-/// Render a named view (`quad`, `front`, `back`, `right`, `left`, `top`, `iso`) directly to PNG bytes.
+/// Render a 3x2 6-view studio contact sheet (`FRONT`, `BACK`, `LEFT`, `RIGHT`, `TOP`, `HERO`)
+/// into a PNG file. Each cell is `(size / 2).clamp(128, 682)` pixels square.
+pub fn render_6view_png(mesh: &PolyMesh, path: &Path, size: usize) -> Result<(), String> {
+    let bytes = render_6view_png_bytes(mesh, size)?;
+    let f = File::create(path).map_err(|e| format!("create {}: {e}", path.display()))?;
+    let mut w = BufWriter::new(f);
+    w.write_all(&bytes).map_err(|e| e.to_string())?;
+    w.flush().map_err(|e| e.to_string())
+}
+
+/// Render a 3x2 6-view studio contact sheet (`FRONT`, `BACK`, `LEFT`, `RIGHT`, `TOP`, `HERO`)
+/// directly to PNG bytes in memory.
+pub fn render_6view_png_bytes(mesh: &PolyMesh, size: usize) -> Result<Vec<u8>, String> {
+    let cell = (size / 2).clamp(128, 682);
+    let w = cell * 3;
+    let h = cell * 2;
+    let c = cell as i32;
+    let views: [ViewSpec<'_>; 6] = [
+        ("FRONT", OrthoCam::from_dir(Vec3::new(0.0, 1.0, 0.0), Vec3::Z), (0, 0, c, c)),
+        ("BACK", OrthoCam::from_dir(Vec3::new(0.0, -1.0, 0.0), Vec3::Z), (c, 0, c * 2, c)),
+        ("LEFT", OrthoCam::from_dir(Vec3::new(1.0, 0.0, 0.0), Vec3::Z), (c * 2, 0, c * 3, c)),
+        ("RIGHT", OrthoCam::from_dir(Vec3::new(-1.0, 0.0, 0.0), Vec3::Z), (0, c, c, c * 2)),
+        ("TOP", OrthoCam::from_dir(Vec3::new(0.0, 0.0, -1.0), Vec3::Y), (c, c, c * 2, c * 2)),
+        (
+            "HERO",
+            OrthoCam::from_dir(Vec3::new(-1.0, 1.0, -0.78), Vec3::Z),
+            (c * 2, c, c * 3, c * 2),
+        ),
+    ];
+    render_views_rect_to_png(mesh, w, h, &views, Some((3, 2)))
+}
+
+/// Render a named view (`quad`, `6view`, `front`, `back`, `right`, `left`, `top`, `iso`) directly to PNG bytes.
 pub fn render_view_png_bytes(mesh: &PolyMesh, size: usize, view: &str) -> Result<Vec<u8>, String> {
     let size = size.clamp(128, 2048);
     let vp = (0, 0, size as i32, size as i32);
     match view.to_ascii_lowercase().as_str() {
         "quad" | "all" => render_quad_png_bytes(mesh, size),
+        "6view" | "six" | "studio6" => render_6view_png_bytes(mesh, size),
         "front" | "f" => render_views_to_png(
             mesh,
             size,
@@ -1528,4 +1603,21 @@ fn crc32(tag: &[u8; 4], data: &[u8]) -> u32 {
         crc = CRC32_TABLE[((crc ^ b as u32) & 0xFF) as usize] ^ (crc >> 8);
     }
     !crc
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::primitives::make_box;
+
+    #[test]
+    fn render_6view_emits_valid_3x2_png() {
+        let mesh = make_box(1.0, 0.8, 1.2, 1);
+        let bytes = render_6view_png_bytes(&mesh, 512).expect("render 6view");
+        assert_eq!(&bytes[0..8], b"\x89PNG\r\n\x1a\n");
+        let w = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+        let h = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+        assert_eq!(w, 768);
+        assert_eq!(h, 512);
+    }
 }

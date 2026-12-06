@@ -14,6 +14,7 @@ pub mod boolean;
 pub mod curves;
 pub mod deform;
 pub mod export;
+pub mod fcmesh;
 pub mod features;
 pub mod import;
 pub mod instancing;

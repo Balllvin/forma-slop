@@ -8,6 +8,9 @@
 //!   forma spec [--dialect pipe|compact] [--topic TOPIC] [--gbnf]
 //!   forma version | --version | -V
 
+use forma_core::fcmesh::{
+    extract_scene_for_fcmesh, parse_lod_ratios, FcMeshExportOptions,
+};
 use forma_core::{LintOptions, MeshInvariants, Scene, Unit};
 use forma_lang::{
     eval_script, is_invariant_violation_err, spec_topic, Dialect, SPEC_COMPACT, SPEC_PIPE,
@@ -24,9 +27,9 @@ fn print_help() {
         "forma {VERSION} — pure-Rust headless 3D polyhedral modeling engine for AI agents\n\
          \n\
          USAGE:\n\
-           forma eval [--scene] [--out FILE] [--render PNG] [--view VIEW] [--size 512] [--draw SVG] [--unit UNIT] [--strict|--no-strict] [--no-fs] [--allow-import-dir DIR] [--critique] [--raw-box] [--json] [--dialect pipe|compact] [file|-]\n\
+           forma eval [--scene] [--out FILE] [--out-fcmesh FILE] [--lods 1.0,0.6,0.3] [--morph NAME=FILE] [--render PNG] [--render-6view PNG] [--view VIEW] [--size 512] [--draw SVG] [--unit UNIT] [--strict|--no-strict] [--no-fs] [--allow-import-dir DIR] [--critique] [--raw-box] [--json] [--dialect pipe|compact] [file|-]\n\
            forma lint [--unit UNIT] [--strict|--no-strict] [--no-fs] [--allow-import-dir DIR] [--raw-box] [--json] [--dialect pipe|compact] [file|-]\n\
-           forma render [--scene] [--no-fs] [--allow-import-dir DIR] [--size 512] [--view quad|front|back|right|left|top|iso] --out preview.png [file|-]\n\
+           forma render [--scene] [--no-fs] [--allow-import-dir DIR] [--size 512] [--view quad|6view|front|back|right|left|top|iso] --out preview.png [file|-]\n\
            forma draw [--scene] [--no-fs] [--allow-import-dir DIR] --out blueprint.svg [file|-]\n\
            forma inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] <file.(glb|obj|stl)>\n\
            forma spec [--dialect pipe|compact] [--topic deform|curves|uv|remesh|scene] [--gbnf]\n\
@@ -37,8 +40,12 @@ fn print_help() {
            --scene               Export/render/draw ALL named parts together\n\
                                  (default without --scene exports ONLY the last-modified part)\n\
            --out, -o FILE        Export mesh (.glb, .obj, .stl, .3mf, .step, .blend)\n\
+           --out-fcmesh FILE     Export canonical FCMESH v1 binary (all visible parts, sockets, LODs, morphs)\n\
+           --lods R0,R1,R2       Comma-separated QEM LOD ratios for --out-fcmesh (default: 1.0; e.g. 1.0,0.6,0.3)\n\
+           --morph NAME=FILE     Add a named morph target from a matching-topology .forma script (repeatable)\n\
            --render PNG          Render studio preview PNG (combine with --scene for full assembly)\n\
-           --view VIEW           Preview angle: quad|front|back|right|left|top|iso (default: quad)\n\
+           --render-6view PNG    Render 3x2 6-view studio PNG (FRONT, BACK, LEFT, RIGHT, TOP, HERO)\n\
+           --view VIEW           Preview angle: quad|6view|front|back|right|left|top|iso (default: quad)\n\
            --size PX             Preview PNG size in pixels (default: 512)\n\
            --draw SVG            Emit 3-view orthographic blueprint SVG (combine with --scene for full assembly)\n\
            --unit, -u UNIT       Model unit: m|cm|mm|um|in|ft (default: m)\n\
@@ -248,7 +255,11 @@ fn main() {
     let mut as_json = false;
     let mut export_scene = false;
     let mut out_path: Option<PathBuf> = None;
+    let mut out_fcmesh_path: Option<PathBuf> = None;
+    let mut lod_ratios: Vec<f32> = vec![1.0];
+    let mut morph_specs: Vec<(String, PathBuf)> = Vec::new();
     let mut render_path: Option<PathBuf> = None;
+    let mut render_6view_path: Option<PathBuf> = None;
     let mut draw_path: Option<PathBuf> = None;
     let mut render_size: usize = 512;
     let mut render_view: String = "quad".into();
@@ -293,12 +304,56 @@ fn main() {
                 }
                 i += 2;
             }
+            "--out-fcmesh" => {
+                if i + 1 >= args.len() {
+                    eprintln!("ERR: --out-fcmesh requires output path");
+                    process::exit(2);
+                }
+                out_fcmesh_path = Some(PathBuf::from(&args[i + 1]));
+                i += 2;
+            }
+            "--lods" => {
+                if i + 1 >= args.len() {
+                    eprintln!("ERR: --lods requires comma-separated ratios (e.g. 1.0,0.6,0.3)");
+                    process::exit(2);
+                }
+                lod_ratios = parse_lod_ratios(&args[i + 1]).unwrap_or_else(|e| {
+                    eprintln!("ERR: {e}");
+                    process::exit(2);
+                });
+                i += 2;
+            }
+            "--morph" => {
+                if i + 1 >= args.len() {
+                    eprintln!("ERR: --morph requires NAME=PATH.forma");
+                    process::exit(2);
+                }
+                let raw = &args[i + 1];
+                let Some((name, path_str)) = raw.split_once('=') else {
+                    eprintln!("ERR: invalid --morph '{raw}': expected NAME=PATH.forma");
+                    process::exit(2);
+                };
+                if name.trim().is_empty() || path_str.trim().is_empty() {
+                    eprintln!("ERR: invalid --morph '{raw}': name and path must be non-empty");
+                    process::exit(2);
+                }
+                morph_specs.push((name.trim().to_string(), PathBuf::from(path_str.trim())));
+                i += 2;
+            }
             "--render" => {
                 if i + 1 >= args.len() {
                     eprintln!("ERR: --render requires PNG path");
                     process::exit(2);
                 }
                 render_path = Some(PathBuf::from(&args[i + 1]));
+                i += 2;
+            }
+            "--render-6view" => {
+                if i + 1 >= args.len() {
+                    eprintln!("ERR: --render-6view requires PNG path");
+                    process::exit(2);
+                }
+                render_6view_path = Some(PathBuf::from(&args[i + 1]));
                 i += 2;
             }
             "--draw" => {
@@ -446,6 +501,58 @@ fn main() {
                     process::exit(1);
                 }
             }
+            if let Some(ref png) = render_6view_path {
+                if let Err(e) = scene.render_preview_scene_6view(png, render_size) {
+                    eprintln!("ERR: 6-view render failed: {e}");
+                    process::exit(1);
+                }
+            }
+            let fcmesh_stats = if let Some(ref fc_out) = out_fcmesh_path {
+                let mut morph_meshes: Vec<(String, forma_core::PolyMesh)> =
+                    Vec::with_capacity(morph_specs.len());
+                for (m_name, m_path) in &morph_specs {
+                    let m_src = match std::fs::read_to_string(m_path) {
+                        Ok(s) => s,
+                        Err(e) => {
+                            eprintln!("ERR: cannot read morph '{}' ({}): {e}", m_name, m_path.display());
+                            process::exit(1);
+                        }
+                    };
+                    let mut m_scene = Scene::new();
+                    m_scene.strict_manifold = strict;
+                    m_scene.allow_fs_import = allow_fs_import;
+                    m_scene.fs_import_root = scene.fs_import_root.clone();
+                    m_scene.unit = scene.unit;
+                    if let Err(e) = eval_script(&mut m_scene, dialect, &m_src) {
+                        eprintln!("ERR: morph '{}' eval failed: {e}", m_name);
+                        process::exit(1);
+                    }
+                    match extract_scene_for_fcmesh(&m_scene) {
+                        Ok((mesh, _, _)) => morph_meshes.push((m_name.clone(), mesh)),
+                        Err(e) => {
+                            eprintln!("ERR: morph '{}' extraction failed: {e}", m_name);
+                            process::exit(1);
+                        }
+                    }
+                }
+                let morph_refs: Vec<(String, &forma_core::PolyMesh)> = morph_meshes
+                    .iter()
+                    .map(|(n, m)| (n.clone(), m))
+                    .collect();
+                let opts = FcMeshExportOptions {
+                    lod_ratios,
+                    morphs: morph_refs,
+                };
+                match scene.export_fcmesh_path(fc_out, &opts) {
+                    Ok(stats) => Some(stats),
+                    Err(e) => {
+                        eprintln!("ERR: fcmesh export failed: {e}");
+                        process::exit(1);
+                    }
+                }
+            } else {
+                None
+            };
             if let Some(ref svg) = draw_path {
                 let res = if export_scene {
                     scene.export_blueprint_svg_scene(svg)
@@ -478,24 +585,25 @@ fn main() {
                     println!("{}", rep.full_text());
                 }
             } else if as_json {
-                if let Some(rep) = lint_report {
-                    let mut val = serde_json::to_value(&obs)
-                        .expect("Observation serialization is infallible");
-                    if let Some(obj) = val.as_object_mut() {
+                let mut val = serde_json::to_value(&obs)
+                    .expect("Observation serialization is infallible");
+                if let Some(obj) = val.as_object_mut() {
+                    if let Some(rep) = lint_report {
                         obj.insert(
                             "lint".into(),
                             serde_json::to_value(&rep)
                                 .expect("LintReport serialization is infallible"),
                         );
                     }
-                    println!("{}", val);
-                } else {
-                    println!(
-                        "{}",
-                        serde_json::to_string(&obs)
-                            .expect("Observation serialization is infallible")
-                    );
+                    if let Some(stats) = fcmesh_stats {
+                        obj.insert(
+                            "fcmesh".into(),
+                            serde_json::to_value(&stats)
+                                .expect("FcMeshExportStats serialization is infallible"),
+                        );
+                    }
                 }
+                println!("{}", val);
             } else {
                 println!("{}", obs.text);
                 if let Some(rep) = lint_report {

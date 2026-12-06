@@ -433,10 +433,41 @@ impl Scene {
         crate::render::render_quad_png(&mesh, path, size).map_err(SceneError::OpFailed)
     }
 
-    /// Render a named view (`quad|front|back|right|left|top|iso`) of ALL named parts in the scene combined.
+    /// Render a named view (`quad|6view|front|back|right|left|top|iso`) of ALL named parts in the scene combined.
     pub fn render_preview_scene_view(&self, path: &Path, size: usize, view: &str) -> Result<(), SceneError> {
         let mesh = self.merged_scene_mesh()?;
         crate::render::render_view_png(&mesh, path, size, view).map_err(SceneError::OpFailed)
+    }
+
+    /// Render a 3x2 6-view studio contact sheet (`FRONT`, `BACK`, `LEFT`, `RIGHT`, `TOP`, `HERO`)
+    /// of all visible non-`socket_*` parts in the scene combined.
+    pub fn render_preview_scene_6view(&self, path: &Path, size: usize) -> Result<(), SceneError> {
+        let mesh = self.merged_visual_scene_mesh()?;
+        crate::render::render_6view_png(&mesh, path, size).map_err(SceneError::OpFailed)
+    }
+
+    /// Render a 3x2 6-view studio contact sheet (`FRONT`, `BACK`, `LEFT`, `RIGHT`, `TOP`, `HERO`)
+    /// of all visible non-`socket_*` parts in the scene directly to PNG bytes.
+    pub fn render_preview_scene_6view_bytes(&self, size: usize) -> Result<Vec<u8>, SceneError> {
+        let mesh = self.merged_visual_scene_mesh()?;
+        crate::render::render_6view_png_bytes(&mesh, size).map_err(SceneError::OpFailed)
+    }
+
+    /// Export the evaluated scene to canonical `FCMESH v1` bytes (excluding `socket_*` geometry from triangles).
+    pub fn export_fcmesh_bytes(
+        &self,
+        opts: &crate::fcmesh::FcMeshExportOptions<'_>,
+    ) -> Result<(Vec<u8>, crate::fcmesh::FcMeshExportStats), SceneError> {
+        crate::fcmesh::write_scene_fcmesh_bytes(self, opts).map_err(SceneError::OpFailed)
+    }
+
+    /// Export the evaluated scene to a canonical `FCMESH v1` file on disk.
+    pub fn export_fcmesh_path(
+        &self,
+        path: &Path,
+        opts: &crate::fcmesh::FcMeshExportOptions<'_>,
+    ) -> Result<crate::fcmesh::FcMeshExportStats, SceneError> {
+        crate::fcmesh::write_scene_fcmesh_path(self, path, opts).map_err(SceneError::OpFailed)
     }
 
     /// Render a named view (`quad|front|back|right|left|top|iso`) of a single part (or last modified part) to PNG bytes.
@@ -1309,6 +1340,40 @@ impl Scene {
         let res = ops::array_radial_ex_bounded(&m, count, 0.0, 'z', union_all, self.max_faces_per_part, op)
             .map_err(SceneError::OpFailed)?;
         self.set_part(target, res)
+    }
+
+    /// Combine all visible non-`socket_*` scene parts and instances into a single `PolyMesh`
+    /// (falls back to `merged_scene_mesh` if every part is a `socket_*` marker).
+    pub fn merged_visual_scene_mesh(&self) -> Result<PolyMesh, SceneError> {
+        if self.parts.is_empty() && self.instances.is_empty() {
+            return Err(SceneError::EmptyScene);
+        }
+        let mut out: Option<PolyMesh> = None;
+        for (name, p) in &self.parts {
+            if name.starts_with(crate::fcmesh::SOCKET_PREFIX) {
+                continue;
+            }
+            match &mut out {
+                None => out = Some((*p.mesh).clone()),
+                Some(acc) => acc.append_mesh(&p.mesh),
+            }
+        }
+        for inst_list in self.instances.values() {
+            for inst in inst_list {
+                if inst.name.starts_with(crate::fcmesh::SOCKET_PREFIX) {
+                    continue;
+                }
+                let transformed = inst.trs.transform_mesh(&inst.mesh);
+                match &mut out {
+                    None => out = Some(transformed),
+                    Some(acc) => acc.append_mesh(&transformed),
+                }
+            }
+        }
+        match out {
+            Some(m) => Ok(m),
+            None => self.merged_scene_mesh(),
+        }
     }
 
     /// Combine ALL named scene parts into a single `PolyMesh`, preserving every part's materials and colors.
