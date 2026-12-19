@@ -303,3 +303,5 @@ Contributions are welcome! Start here:
 ## License
 
 GNU General Public License v3.0 or later (`GPL-3.0-or-later`) — see [`LICENSE`](LICENSE).
+
+Additional license: [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE-MITNC) ([source](https://github.com/the-shop/mitnc)).
